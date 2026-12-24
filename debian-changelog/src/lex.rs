@@ -79,8 +79,8 @@ impl<'a> Lexer<'a> {
                     Some((SyntaxKind::IDENTIFIER, identifier))
                 }
                 (c, None) if Self::is_whitespace(c) => {
-                    let mut indent = self.read_while_n(2, |c| c == ' ');
-                    if indent.len() == 1 {
+                    let mut indent = self.read_while_n(2, Self::is_whitespace);
+                    if indent == " " {
                         let dashes = self.read_while(|c| c == '-');
                         indent.push_str(dashes.as_str());
                         // Read exactly one trailing space after the dashes

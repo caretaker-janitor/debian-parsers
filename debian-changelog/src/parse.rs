@@ -634,7 +634,7 @@ fn parse(text: &str) -> Parse<ChangeLog> {
                         self.builder.finish_node();
                     }
                     // details
-                    Some((INDENT, "  ")) => {
+                    Some((INDENT, "  " | " \t" | "\t " | "\t\t")) => {
                         self.parse_entry_detail();
                     }
                     // footer
@@ -4665,6 +4665,29 @@ bar (2.0-1) experimental; urgency=high
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].package(), Some("foo".to_string()));
         assert_eq!(entries[1].package(), Some("bar".to_string()));
+    }
+
+    #[test]
+    fn test_parse_change_lines_indented_with_tabs() {
+        let input = concat!(
+            "foo (1.0-1) unstable; urgency=low\n",
+            "\n",
+            "  * First change\n",
+            "\t * Second change\n",
+            " \t* Third change\n",
+            "\n",
+            " -- Alice <alice@example.com>  Fri, 02 Jan 2009 01:21:09 +0100\n",
+        );
+        let parsed = ChangeLog::parse(input);
+        assert_eq!(parsed.errors(), Vec::<&str>::new());
+        let changelog: ChangeLog = parsed.tree();
+        assert_eq!(changelog.to_string(), input);
+        let entry = changelog.iter().next().unwrap();
+        assert_eq!(
+            entry.change_lines().collect::<Vec<_>>(),
+            vec!["* First change", "* Second change", "* Third change"]
+        );
+        assert_eq!(entry.maintainer(), Some("Alice".to_string()));
     }
 
     #[test]
