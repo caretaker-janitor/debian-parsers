@@ -398,7 +398,10 @@ fn parse(text: &str) -> InternalParse {
                     }
                     self.builder.finish_node();
                 }
-            } else if self.current() == Some(COMMA) {
+            } else if matches!(self.current(), Some(COMMA | WHITESPACE | CONTINUATION))
+                || (quoted && self.current() == Some(QUOTE))
+            {
+                // An option without a value, such as `repack`.
             } else {
                 self.builder.start_node(ERROR.into());
                 self.errors.push("expected `=`".to_string());
@@ -3821,6 +3824,26 @@ opts=compression=xz https://example.com/releases (?:.*?/)?v?(\d
             Some(".*/(\\d\\S*)\\.tar\\.gz"),
         );
         assert_eq!(wf.to_string(), input);
+    }
+
+    #[test]
+    fn test_parse_opts_flag_last() {
+        for (input, flag) in [
+            (
+                "version=4\nopts=compression=xz,repack https://example.org/ foo-(.+)\\.tar\\.gz\n",
+                "repack",
+            ),
+            (
+                "version=4\nopts=\"pgpmode=none,decompress\" https://example.org/ foo-(.+)\\.tar\\.gz\n",
+                "decompress",
+            ),
+        ] {
+            let wf: super::WatchFile = input.parse().unwrap();
+            let entry = wf.entries().next().unwrap();
+            assert!(entry.has_option(flag));
+            assert_eq!(entry.url(), "https://example.org/");
+            assert_eq!(wf.to_string(), input);
+        }
     }
 
     #[test]
