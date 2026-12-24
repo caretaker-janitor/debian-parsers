@@ -380,11 +380,17 @@ fn parse(text: &str) -> InternalParse {
                         }
                         Some(EQUALS) if consumed_value => self.bump(),
                         Some(WHITESPACE) if quoted => {
-                            // Inside quotes, a space between value and the
-                            // next separator (e.g. `"key=v , key2=v"`) is
-                            // tolerated; the surrounding loop handles the
-                            // following comma or closing quote.
-                            break;
+                            // Inside quotes only `,` separates options, so a
+                            // space followed by more value text (e.g.
+                            // `"uversionmangle=s/a/~a/; s/b/~b/"`) is part of
+                            // the value. A space before the next `,` or the
+                            // closing quote is left to the surrounding loop.
+                            let next = self.tokens.iter().rev().nth(1).map(|(kind, _)| *kind);
+                            if consumed_value && matches!(next, Some(KEY | VALUE)) {
+                                self.bump();
+                            } else {
+                                break;
+                            }
                         }
                         _ => break,
                     }
@@ -2015,19 +2021,20 @@ impl _Option {
 
     /// Returns the value of the option.
     pub fn value(&self) -> Option<String> {
-        self.0
+        let mut tokens = self
+            .0
             .children_with_tokens()
-            .filter_map(|it| match it {
-                SyntaxElement::Token(token) => {
-                    if token.kind() == VALUE || token.kind() == KEY {
-                        Some(token.text().to_string())
-                    } else {
-                        None
-                    }
-                }
-                _ => None,
-            })
-            .nth(1)
+            .filter_map(|it| it.into_token());
+        tokens.find(|token| token.kind() == EQUALS)?;
+        let value: String = tokens
+            .filter(|token| matches!(token.kind(), KEY | VALUE | EQUALS | WHITESPACE))
+            .map(|token| token.text().to_string())
+            .collect();
+        if value.is_empty() {
+            None
+        } else {
+            Some(value)
+        }
     }
 
     /// Set the value of the option.
@@ -3803,6 +3810,21 @@ opts=compression=xz https://example.com/releases (?:.*?/)?v?(\d
     }
 
     #[test]
+    fn test_parse_quoted_opts_value_with_spaces() {
+        let input = concat!(
+            "version=4\n",
+            "opts=\"uversionmangle=s/a/~a/; s/b/~b/ , repacksuffix=+ds\" \\\n",
+            "  https://example.org/ foo-(.+)\\.tar\\.gz\n",
+        );
+        let wf: super::WatchFile = input.parse().unwrap();
+        let entry = wf.entries().next().unwrap();
+        assert_eq!(entry.uversionmangle().as_deref(), Some("s/a/~a/; s/b/~b/"));
+        assert_eq!(entry.repacksuffix().as_deref(), Some("+ds"));
+        assert_eq!(entry.url(), "https://example.org/");
+        assert_eq!(wf.to_string(), input);
+    }
+
+    #[test]
     fn test_parse_unquoted_opts_trailing_comma_then_url() {
         // Regression (rally-openstack style): opts ends with `,\` and the URL
         // begins on the next physical line. The trailing comma should not
@@ -3843,6 +3865,10 @@ opts=compression=xz https://example.com/releases (?:.*?/)?v?(\d
         assert_eq!(
             entries[0].matching_pattern().as_deref(),
             Some("libpri-([0-9.]*)\\.tar\\.gz"),
+        );
+        assert_eq!(
+            entries[0].get_option("downloadurlmangle").as_deref(),
+            Some("s/.*ref=//"),
         );
         assert_eq!(wf.to_string(), input);
     }
